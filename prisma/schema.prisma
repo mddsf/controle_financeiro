@@ -1,0 +1,457 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== USUÁRIO ====================
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  name      String
+  avatarUrl String?
+  googleId  String   @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspaces       WorkspaceMember[]
+  incomes          Income[]
+  creditCards      CreditCard[]
+  benefitCards     BenefitCard[]
+  accounts         Account[]
+  installmentPlans InstallmentPlan[]
+  logs             AuditLog[]
+}
+
+// ==================== WORKSPACE ====================
+
+model Workspace {
+  id          String  @id @default(uuid())
+  name        String
+  description String?
+  color       String  @default("#0a2e1c")
+  icon        String  @default("wallet")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members      WorkspaceMember[]
+  categories   Category[]
+  locations    Location[]
+  transactions Transaction[]
+  recurrings   RecurringTransaction[]
+}
+
+model WorkspaceMember {
+  id          String        @id @default(uuid())
+  userId      String
+  workspaceId String
+  role        WorkspaceRole @default(OWNER)
+
+  createdAt DateTime @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+// ==================== RECEITAS ====================
+
+model Income {
+  id          String     @id @default(uuid())
+  userId      String
+  name        String
+  amount      Decimal    @db.Decimal(12, 2)
+  type        IncomeType
+  dayOfMonth  Int? // Para receitas mensais fixas
+  date        DateTime? // Para receitas esporádicas
+  description String?
+  isActive    Boolean    @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum IncomeType {
+  MONTHLY_FIXED // Salário, pensão, etc
+  SPORADIC // Freelance, bônus, etc
+}
+
+// ==================== CONTAS BANCÁRIAS ====================
+
+model Account {
+  id          String      @id @default(uuid())
+  userId      String
+  name        String
+  bank        String?
+  accountType AccountType
+  balance     Decimal     @default(0) @db.Decimal(12, 2)
+  isActive    Boolean     @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+}
+
+enum AccountType {
+  CHECKING // Conta corrente
+  SAVINGS // Poupança
+  INVESTMENT // Investimento
+  CASH // Dinheiro em espécie
+}
+
+// ==================== CARTÕES DE CRÉDITO ====================
+
+model CreditCard {
+  id              String  @id @default(uuid())
+  userId          String
+  name            String
+  lastFourDigits  String  @db.VarChar(4)
+  creditLimit     Decimal @db.Decimal(12, 2)
+  availableLimit  Decimal @db.Decimal(12, 2)
+  closingDay      Int // Dia do fechamento da fatura
+  dueDay          Int // Dia do vencimento
+  bestPurchaseDay Int // Melhor dia para compra (default = closingDay)
+  isActive        Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invoices     Invoice[]
+  transactions Transaction[]
+  installments Installment[]
+}
+
+// ==================== FATURAS DO CARTÃO ====================
+
+model Invoice {
+  id            String        @id @default(uuid())
+  creditCardId  String
+  referenceDate DateTime // Mês/ano de referência
+  closingDate   DateTime // Data de fechamento
+  dueDate       DateTime // Data de vencimento
+  totalAmount   Decimal       @default(0) @db.Decimal(12, 2)
+  paidAmount    Decimal       @default(0) @db.Decimal(12, 2)
+  status        InvoiceStatus @default(OPEN)
+  paymentMethod String? // Como foi pago (Pix, débito, etc)
+  paidAt        DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  creditCard   CreditCard    @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  installments Installment[]
+}
+
+enum InvoiceStatus {
+  OPEN // Fatura aberta (ainda recebendo lançamentos)
+  CLOSED // Fatura fechada (aguardando pagamento)
+  PAID // Fatura paga
+  PARTIAL // Fatura parcialmente paga
+  OVERDUE // Fatura vencida
+}
+
+// ==================== CARTÃO DE BENEFÍCIOS ====================
+
+model BenefitCard {
+  id              String  @id @default(uuid())
+  userId          String
+  name            String
+  lastFourDigits  String  @db.VarChar(4)
+  monthlyRecharge Decimal @db.Decimal(12, 2)
+  rechargeDay     Int // Dia da recarga mensal
+  currentBalance  Decimal @db.Decimal(12, 2)
+  isActive        Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  recharges    BenefitCardRecharge[]
+}
+
+model BenefitCardRecharge {
+  id            String   @id @default(uuid())
+  benefitCardId String
+  amount        Decimal  @db.Decimal(12, 2)
+  rechargeDate  DateTime
+  isAutomatic   Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+
+  benefitCard BenefitCard @relation(fields: [benefitCardId], references: [id], onDelete: Cascade)
+}
+
+// ==================== CREDIÁRIOS ====================
+
+model InstallmentPlan {
+  id          String  @id @default(uuid())
+  userId      String
+  name        String // Nome da loja/crediário
+  creditLimit Decimal @db.Decimal(12, 2)
+  usedLimit   Decimal @default(0) @db.Decimal(12, 2)
+  isActive    Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  installments Installment[]
+}
+
+// ==================== CATEGORIAS ====================
+
+model Category {
+  id          String  @id @default(uuid())
+  workspaceId String
+  name        String
+  icon        String
+  color       String  @default("#6b8e78")
+  isDefault   Boolean @default(false)
+  isActive    Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace    Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  recurrings   RecurringTransaction[]
+
+  @@unique([workspaceId, name])
+}
+
+// ==================== LOCAIS ====================
+
+model Location {
+  id          String  @id @default(uuid())
+  workspaceId String
+  name        String
+  isActive    Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace    Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  nameHistory  LocationNameHistory[]
+
+  @@unique([workspaceId, name])
+}
+
+model LocationNameHistory {
+  id         String   @id @default(uuid())
+  locationId String
+  oldName    String
+  newName    String
+  changedAt  DateTime @default(now())
+
+  location Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+}
+
+// ==================== TRANSAÇÕES ====================
+
+model Transaction {
+  id          String @id @default(uuid())
+  workspaceId String
+  categoryId  String
+  locationId  String?
+
+  // Meio de pagamento (apenas um será preenchido)
+  accountId         String?
+  creditCardId      String?
+  benefitCardId     String?
+  installmentPlanId String?
+  invoiceId         String? // Fatura em que a transação entrou
+
+  type          TransactionType
+  paymentMethod PaymentMethod
+  amount        Decimal         @db.Decimal(12, 2)
+  description   String
+  notes         String?
+  transactionDate DateTime
+  transactionTime DateTime?
+
+  // Para transferências a terceiros
+  isThirdPartyTransfer Boolean @default(false)
+  thirdPartyName       String?
+  thirdPartyPhone      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  category        Category         @relation(fields: [categoryId], references: [id])
+  location        Location?        @relation(fields: [locationId], references: [id])
+  account         Account?         @relation(fields: [accountId], references: [id])
+  creditCard      CreditCard?      @relation(fields: [creditCardId], references: [id])
+  benefitCard     BenefitCard?     @relation(fields: [benefitCardId], references: [id])
+  installmentPlan InstallmentPlan? @relation(fields: [installmentPlanId], references: [id])
+  invoice         Invoice?         @relation(fields: [invoiceId], references: [id])
+
+  // Relacionamento com compra parcelada
+  installmentPurchaseId String?
+  installmentPurchase   InstallmentPurchase? @relation(fields: [installmentPurchaseId], references: [id])
+}
+
+enum TransactionType {
+  EXPENSE // Despesa/compra
+  INCOME // Receita
+  TRANSFER // Transferência entre contas
+  THIRD_PARTY // Transferência para terceiros
+}
+
+enum PaymentMethod {
+  DEBIT // Débito em conta
+  CREDIT // Cartão de crédito
+  BENEFIT // Cartão benefício
+  PIX // Pix
+  CASH // Dinheiro
+  DOC_TED // DOC/TED
+  INSTALLMENT_PLAN // Crediário
+  BOLETO // Boleto
+}
+
+// ==================== COMPRAS PARCELADAS ====================
+
+model InstallmentPurchase {
+  id          String   @id @default(uuid())
+  workspaceId String
+  locationId  String?
+  categoryId  String
+
+  description       String
+  notes             String?
+  purchaseDate      DateTime
+  totalAmount       Decimal @db.Decimal(12, 2) // Valor sem juros
+  totalWithInterest Decimal @db.Decimal(12, 2) // Valor com juros
+  interestAmount    Decimal @default(0) @db.Decimal(12, 2)
+  totalInstallments Int
+  installmentAmount Decimal @db.Decimal(12, 2)
+
+  // Meio de pagamento
+  paymentMethod     PaymentMethod
+  creditCardId      String?
+  installmentPlanId String?
+
+  // Recorrência para cálculo de vencimentos
+  recurrenceType RecurrenceType @default(MONTHLY)
+  recurrenceDays Int? // Para tipo CUSTOM_DAYS
+
+  // Para compras feitas para terceiros
+  isForThirdParty  Boolean @default(false)
+  thirdPartyName   String?
+  thirdPartyPhone  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  installments Installment[]
+  transactions Transaction[]
+}
+
+model Installment {
+  id                    String            @id @default(uuid())
+  installmentPurchaseId String
+  installmentNumber     Int
+  amount                Decimal           @db.Decimal(12, 2)
+  dueDate               DateTime
+  status                InstallmentStatus @default(PENDING)
+  paidAt                DateTime?
+
+  // Referência à fatura (para cartão de crédito)
+  creditCardId      String?
+  invoiceId         String?
+  installmentPlanId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  installmentPurchase InstallmentPurchase @relation(fields: [installmentPurchaseId], references: [id], onDelete: Cascade)
+  creditCard          CreditCard?         @relation(fields: [creditCardId], references: [id])
+  invoice             Invoice?            @relation(fields: [invoiceId], references: [id])
+  installmentPlan     InstallmentPlan?    @relation(fields: [installmentPlanId], references: [id])
+}
+
+enum InstallmentStatus {
+  PENDING
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum RecurrenceType {
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+  CUSTOM_DAYS
+}
+
+// ==================== TRANSAÇÕES RECORRENTES ====================
+
+model RecurringTransaction {
+  id          String @id @default(uuid())
+  workspaceId String
+  categoryId  String
+
+  name        String
+  description String?
+  amount      Decimal       @db.Decimal(12, 2)
+  dueDay      Int // Dia do vencimento
+  type        RecurringType
+  isActive    Boolean       @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  category  Category  @relation(fields: [categoryId], references: [id])
+}
+
+enum RecurringType {
+  SUBSCRIPTION // Assinaturas (Netflix, Spotify, etc)
+  BILL // Contas fixas (Aluguel, Condomínio, etc)
+  SERVICE // Serviços (Internet, Telefone, etc)
+}
+
+// ==================== LOGS DE AUDITORIA ====================
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String
+  entity    String // Nome da entidade (Transaction, CreditCard, etc)
+  entityId  String // ID da entidade
+  action    String // CREATE, UPDATE, DELETE
+  oldData   Json? // Dados antes da alteração
+  newData   Json? // Dados após a alteração
+  ipAddress String?
+  userAgent String?
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([entity, entityId])
+  @@index([userId])
+  @@index([createdAt])
+}
